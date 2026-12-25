@@ -2146,6 +2146,90 @@ let test_close_with_requests_queued () =
   writer_closed t;
   connection_is_shutdown t
 
+let test_chunk_extensions_and_trailers () =
+  let request' = Request.create `GET "/" in
+  let response = Response.create `OK ~headers:Headers.encoding_chunked in
+  let read_body input =
+    let received = Buffer.create 16 in
+    let result = ref None in
+    let set_result x = if !result = None then result := Some x in
+    let response_handler _ body =
+      let on_eof () = set_result (Ok (Buffer.contents received)) in
+      let rec on_read buffer ~off ~len =
+        Buffer.add_string received (Bigstringaf.substring buffer ~off ~len);
+        Body.Reader.schedule_read body ~on_read ~on_eof
+      in
+      Body.Reader.schedule_read body ~on_read ~on_eof
+    in
+    let error_handler = function
+      | `Malformed_response msg -> set_result (Error msg)
+      | _ -> assert false
+    in
+    let t = create () in
+    let body =
+      request
+        t
+        request'
+        ~flush_headers_immediately:true
+        ~response_handler
+        ~error_handler
+    in
+    Body.Writer.close body;
+    write_request t request';
+    read_response t response;
+    ignore (feed_string t input);
+    ignore (next_read_operation t);
+    !result
+  in
+  let check message input ~expect =
+    Alcotest.(check (option (result string string)))
+      message
+      (Some expect)
+      (read_body input)
+  in
+  check
+    "chunk extensions"
+    "5;name=value\r\nhello\r\n0 ; last\r\n\r\n"
+    ~expect:(Ok "hello");
+  check
+    "trailer fields"
+    "5\r\nhello\r\n0\r\nx-one: 1\r\nx-two:\r\n\r\n"
+    ~expect:(Ok "hello");
+  check
+    "a line feed doesn't end an extension"
+    "5;name\nhello\r\n0\r\n\r\n"
+    ~expect:(Error "eol: string");
+  check
+    "a trailer field has a colon"
+    "5\r\nhello\r\n0\r\nx-one\r\n\r\n"
+    ~expect:(Error ": char ':'");
+  check
+    "a line feed doesn't end a trailer field"
+    "5\r\nhello\r\n0\r\nx-one: 1\nx-two: 2\r\n\r\n"
+    ~expect:(Error "eol: string")
+
+let test_commit_parse_after_every_trailer () =
+  let request' = Request.create `GET "/" in
+  let response = Response.create `OK ~headers:Headers.encoding_chunked in
+  let t = create () in
+  let body =
+    request
+      t
+      request'
+      ~flush_headers_immediately:true
+      ~response_handler:(default_response_handler response)
+      ~error_handler:no_error_handler
+  in
+  Body.Writer.close body;
+  write_request t request';
+  read_response t response;
+  read_string t "5\r\nhello\r\n0\r\n";
+  read_string t "x-one: 1\r\n";
+  let c = feed_string t "x-two: 2\r\nx-thr" in
+  Alcotest.(check int) "only reads the whole field" 10 c;
+  read_string t "x-three: 3\r\n\r\n";
+  reader_ready t
+
 let tests =
   [ ( "commit parse after every header line"
     , `Quick
@@ -2264,4 +2348,10 @@ let tests =
   ; ( "response closes the connection, more requests in the queue"
     , `Quick
     , test_close_with_requests_queued )
+  ; ( "chunk extensions and trailer fields"
+    , `Quick
+    , test_chunk_extensions_and_trailers )
+  ; ( "commit parse after every trailer field"
+    , `Quick
+    , test_commit_parse_after_every_trailer )
   ]

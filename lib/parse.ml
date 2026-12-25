@@ -192,22 +192,34 @@ let body ~encoding body =
     fixed n ~unexpected:"expected more from fixed body" >>= fun () ->
     finish body
   | `Chunked ->
-    (* XXX(seliopou): The [eol] in this parser should really parse a collection
-       * of "chunk extensions", as defined in RFC7230§4.1. These do not show up
-       * in the wild very frequently, and the httpun API has no way of exposing
-       * them to the suer, so for now the parser does not attempt to recognize *
-       them. This means that any chunked messages that contain chunk extensions
-       * will fail to parse. *)
+    (* The httpun API has no way of exposing chunk extensions (RFC9112§7.1.1) or
+       trailer fields (RFC9112§7.1.2) to the user, so the parser skips them. *)
+    let chunk_ext = skip_while (function '\r' | '\n' -> false | _ -> true) in
+    (* Consumed one by one, as in [headers]: together, they may not fit in the
+       buffer of the caller. *)
+    let trailer =
+      token
+      *> char ':'
+      *> skip_while (function '\r' | '\n' -> false | _ -> true)
+      *> eol
+      *> commit
+    in
+    let trailer_section =
+      fix (fun trailer_section ->
+        peek_char_fail >>= function
+        | '\r' -> unit
+        | _ -> trailer *> trailer_section)
+    in
     fix (fun p ->
       let _hex =
         take_while1 P.is_hex
         >>= (fun size -> hex size)
-        (* swallows chunk-ext, if present, and CRLF *)
+        <* chunk_ext
         <* eol *> commit
       in
       _hex >>= fun size ->
       if size = 0L
-      then eol >>= fun _eol -> finish body
+      then trailer_section *> eol >>= fun _eol -> finish body
       else fixed size ~unexpected:"expected more from body chunk" *> eol *> p)
   | `Close_delimited ->
     fix (fun p ->
