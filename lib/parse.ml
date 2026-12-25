@@ -144,6 +144,22 @@ let response =
     (take_till P.is_cr <* eol <* commit)
     (headers <* eol)
 
+let final_response =
+  (* From RFC9110§15.2:
+
+     "A client MUST be able to parse one or more 1xx responses received prior to
+     a final response, even if the client does not expect one. A user agent MAY
+     ignore unexpected 1xx responses."
+
+     101 is the exception: nothing follows it in this protocol. *)
+  fix (fun final_response ->
+    response <* commit >>= fun response ->
+    if
+      Status.is_informational response.status
+      && response.status <> `Switching_protocols
+    then final_response
+    else return response)
+
 let finish body =
   Body.Reader.close body;
   commit
@@ -274,7 +290,7 @@ module Reader = struct
 
   let response request_queue =
     let parser t request_queue =
-      response <* commit >>= fun response ->
+      final_response >>= fun response ->
       assert (not (Queue.is_empty request_queue));
       let exception Local of Respd.t in
       let respd =

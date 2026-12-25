@@ -2003,6 +2003,78 @@ let test_client_connect () =
   Alcotest.(check bool) "Writer woken up" true !writer_woken_up;
   connection_is_shutdown t
 
+let test_interim_responses () =
+  let request' = Request.create `GET "/" in
+  let response = Response.create `OK ~headers:(Headers.encoding_fixed 0) in
+  let continue = Response.create `Continue in
+  let early_hints =
+    Response.create
+      (`Code 103)
+      ~headers:(Headers.of_list [ "link", "</style.css>" ])
+  in
+  let t = create () in
+  let send_request () =
+    let answered = ref false in
+    let body =
+      request
+        t
+        request'
+        ~flush_headers_immediately:true
+        ~response_handler:(fun actual body ->
+          answered := true;
+          default_response_handler response actual body)
+        ~error_handler:no_error_handler
+    in
+    Body.Writer.close body;
+    write_request t request';
+    answered
+  in
+
+  (* Each response in its own read. *)
+  let answered = send_request () in
+  read_response t continue;
+  Alcotest.(check bool) "100 is not the response" false !answered;
+  reader_ready t;
+  read_response t response;
+  Alcotest.(check bool) "the final response is" true !answered;
+  reader_ready t;
+
+  (* Several of them, and the response, in a single read. *)
+  let answered = send_request () in
+  read_string
+    t
+    (String.concat
+       ""
+       (List.map response_to_string [ early_hints; early_hints; response ]));
+  Alcotest.(check bool) "the final response is" true !answered;
+  reader_ready t
+
+let test_eof_after_interim_response () =
+  let request' = Request.create `GET "/" in
+  let error_message = ref None in
+  let t = create () in
+  let body =
+    request
+      t
+      request'
+      ~flush_headers_immediately:true
+      ~response_handler:(fun _ _ -> assert false)
+      ~error_handler:(function
+        | `Malformed_response msg -> error_message := Some msg
+        | _ -> assert false)
+  in
+  Body.Writer.close body;
+  write_request t request';
+  read_response t (Response.create `Continue);
+  reader_ready t;
+  let c = read_eof t Bigstringaf.empty ~off:0 ~len:0 in
+  Alcotest.(check int) "read_eof with no input returns 0" 0 c;
+  Alcotest.(check (option string))
+    "unexpected eof"
+    (Some "unexpected eof")
+    !error_message;
+  connection_is_shutdown t
+
 let tests =
   [ ( "commit parse after every header line"
     , `Quick
@@ -2115,4 +2187,6 @@ let tests =
     , `Quick
     , test_can_read_response_after_write_eof )
   ; "Client support for CONNECT", `Quick, test_client_connect
+  ; "1xx responses before the final one", `Quick, test_interim_responses
+  ; "EOF after a 1xx response", `Quick, test_eof_after_interim_response
   ]
