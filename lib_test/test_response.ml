@@ -75,6 +75,16 @@ let test_body_length () =
     ~expect:(`Error `Internal_server_error)
     `GET
     (res `OK Headers.(encoding_fixed 10 @ encoding_fixed 20));
+  let fixed value = Headers.of_list [ "content-length", value ] in
+  List.iter
+    (fun value ->
+       check
+         (Printf.sprintf "content-length: %S" value)
+         ~expect:(`Error `Internal_server_error)
+         `GET
+         (res `OK (fixed value)))
+    [ ""; "ten"; "+10"; "1_0"; "0x10"; "0b10"; "9223372036854775808" ];
+  check "leading zero" ~expect:(`Fixed 10L) `GET (res `OK (fixed "010"));
   check "chunked" ~expect:`Chunked `GET (res `OK Headers.encoding_chunked);
   check
     "chunked multiple times"
