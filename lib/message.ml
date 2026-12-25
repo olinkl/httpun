@@ -37,10 +37,20 @@ let persistent_connection ?(proxy = false) version headers =
   let _ = proxy in
   (* XXX(seliopou): use proxy argument in the case of HTTP/1.0 as per
      https://tools.ietf.org/html/rfc7230#section-6.3 *)
-  match Headers.get headers "connection" with
-  | Some "close" -> false
-  | Some "keep-alive" -> Version.(compare version v1_0) >= 0
-  | _ -> Version.(compare version v1_1) >= 0
+  match Headers.get_multi headers "connection" with
+  | [] -> Version.(compare version v1_1) >= 0
+  | values ->
+    let options =
+      List.map (String.split_on_char ',') values
+      |> List.concat
+      |> List.map String.trim
+    in
+    let has_option option = List.exists (Headers.ci_equal option) options in
+    if has_option "close"
+    then false
+    else if has_option "keep-alive"
+    then Version.(compare version v1_0) >= 0
+    else Version.(compare version v1_1) >= 0
 
 let sort_uniq xs =
   (* Though {!List.sort_uniq} performs a check on the input length and returns *

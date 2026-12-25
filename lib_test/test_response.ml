@@ -103,8 +103,46 @@ let test_body_length () =
     `GET
     (res `OK Headers.(of_list [ "transfer-encoding", "CHUNKED" ]))
 
+let test_persistent_connection () =
+  let check message version options ~expect =
+    let headers =
+      Headers.of_list (List.map (fun option -> "connection", option) options)
+    in
+    Alcotest.(check bool)
+      message
+      expect
+      (persistent_connection (Response.create ~version ~headers `OK))
+  in
+  check "1.1, no option" ~expect:true Version.v1_1 [];
+  check "1.0, no option" ~expect:false Version.v1_0 [];
+  check "1.1, close" ~expect:false Version.v1_1 [ "close" ];
+  check "1.0, keep-alive" ~expect:true Version.v1_0 [ "keep-alive" ];
+  check "options are case-insensitive" ~expect:false Version.v1_1 [ "Close" ];
+  check
+    "options are case-insensitive"
+    ~expect:true
+    Version.v1_0
+    [ "Keep-Alive" ];
+  check
+    "close is one of several options"
+    ~expect:false
+    Version.v1_1
+    [ "x-option , close" ];
+  check
+    "close isn't on the last line"
+    ~expect:false
+    Version.v1_1
+    [ "close"; "x-option" ];
+  check
+    "close wins over keep-alive"
+    ~expect:false
+    Version.v1_1
+    [ "keep-alive, close" ];
+  check "other options" ~expect:true Version.v1_1 [ "closed, x-close" ]
+
 let tests =
   [ "parse valid", `Quick, test_parse_valid
   ; "parse invalid error", `Quick, test_parse_invalid_error
   ; "body length", `Quick, test_body_length
+  ; "persistent connection", `Quick, test_persistent_connection
   ]
