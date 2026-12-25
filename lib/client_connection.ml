@@ -191,6 +191,22 @@ let advance_request_queue t =
       wakeup_writer t
     | _ -> ()
 
+let fail_queued_requests t =
+  (* The connection ends with the response to the current request: those queued
+     behind it won't get any. *)
+  if Queue.length t.request_queue > 1
+  then (
+    let current = Queue.take t.request_queue in
+    let queued = Queue.copy t.request_queue in
+    Queue.clear t.request_queue;
+    Queue.push current t.request_queue;
+    Queue.iter
+      (fun respd ->
+         Respd.report_error
+           respd
+           (`Malformed_response "connection closed before the response"))
+      queued)
+
 let rec _next_read_operation t =
   if not (is_active t)
   then (
@@ -208,6 +224,7 @@ and _final_read_operation_for t respd =
     if not (Respd.persistent_connection respd)
     then (
       shutdown_reader t;
+      fail_queued_requests t;
       Reader.next t.reader)
     else
       match Respd.output_state respd with

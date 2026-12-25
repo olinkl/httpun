@@ -2102,6 +2102,50 @@ let test_eof_on_idle_connection () =
   Alcotest.(check bool) "Writer woken up" true !writer_woken_up;
   writer_closed t
 
+let test_close_with_requests_queued () =
+  let request' = Request.create `GET "/" in
+  let response =
+    Response.create `OK ~headers:Headers.(connection_close @ encoding_fixed 0)
+  in
+  let errors = ref [] in
+  let t = create () in
+  let body =
+    request
+      t
+      request'
+      ~flush_headers_immediately:true
+      ~response_handler:(default_response_handler response)
+      ~error_handler:no_error_handler
+  in
+  Body.Writer.close body;
+  write_request t request';
+  let queue_request name =
+    let body =
+      request
+        t
+        request'
+        ~flush_headers_immediately:true
+        ~response_handler:(fun _ _ -> assert false)
+        ~error_handler:(function
+          | `Malformed_response msg -> errors := (name, msg) :: !errors
+          | _ -> assert false)
+    in
+    Body.Writer.close body
+  in
+  queue_request "written";
+  write_request t request';
+  queue_request "not written yet";
+
+  read_response t response;
+  reader_closed t;
+  let msg = "connection closed before the response" in
+  Alcotest.(check (list (pair string string)))
+    "the queued requests get an error"
+    [ "written", msg; "not written yet", msg ]
+    (List.rev !errors);
+  writer_closed t;
+  connection_is_shutdown t
+
 let tests =
   [ ( "commit parse after every header line"
     , `Quick
@@ -2217,4 +2261,7 @@ let tests =
   ; "1xx responses before the final one", `Quick, test_interim_responses
   ; "EOF after a 1xx response", `Quick, test_eof_after_interim_response
   ; "EOF on an idle connection", `Quick, test_eof_on_idle_connection
+  ; ( "response closes the connection, more requests in the queue"
+    , `Quick
+    , test_close_with_requests_queued )
   ]
