@@ -2075,6 +2075,33 @@ let test_eof_after_interim_response () =
     !error_message;
   connection_is_shutdown t
 
+let test_eof_on_idle_connection () =
+  let writer_woken_up = ref false in
+  let request' = Request.create `GET "/" in
+  let response = Response.create `OK ~headers:(Headers.encoding_fixed 0) in
+  let t = create () in
+  let body =
+    request
+      t
+      request'
+      ~flush_headers_immediately:true
+      ~response_handler:(default_response_handler response)
+      ~error_handler:no_error_handler
+  in
+  Body.Writer.close body;
+  write_request t request';
+  read_response t response;
+  reader_ready t;
+  writer_yielded t;
+  yield_writer t (fun () -> writer_woken_up := true);
+
+  (* The server closes a connection that has been idle for too long. *)
+  let c = read_eof t Bigstringaf.empty ~off:0 ~len:0 in
+  Alcotest.(check int) "read_eof with no input returns 0" 0 c;
+  connection_is_shutdown t;
+  Alcotest.(check bool) "Writer woken up" true !writer_woken_up;
+  writer_closed t
+
 let tests =
   [ ( "commit parse after every header line"
     , `Quick
@@ -2189,4 +2216,5 @@ let tests =
   ; "Client support for CONNECT", `Quick, test_client_connect
   ; "1xx responses before the final one", `Quick, test_interim_responses
   ; "EOF after a 1xx response", `Quick, test_eof_after_interim_response
+  ; "EOF on an idle connection", `Quick, test_eof_on_idle_connection
   ]

@@ -246,7 +246,7 @@ let read t bs ~off ~len = read_with_more t bs ~off ~len Incomplete
 
 let read_eof t bs ~off ~len =
   let bytes_read = read_with_more t bs ~off ~len Complete in
-  if is_active t then unexpected_eof t;
+  if is_active t then unexpected_eof t else shutdown t;
   bytes_read
 
 let rec _next_write_operation t =
