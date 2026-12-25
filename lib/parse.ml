@@ -81,7 +81,14 @@ let digit =
   | _ -> assert false
 
 let eol = string "\r\n" <?> "eol"
-let hex str = try return (Int64.of_string ("0x" ^ str)) with _ -> fail "hex"
+
+let hex str =
+  match Int64.of_string ("0x" ^ str) with
+  | size when Int64.compare size 0L >= 0 -> return size
+  (* [Int64.of_string] takes 16 digits, and gives a negative number from
+     2^63. *)
+  | _ | (exception Failure _) -> fail "hex"
+
 let skip_line = take_till P.is_cr *> eol
 
 let version =

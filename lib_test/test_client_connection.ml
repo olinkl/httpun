@@ -2218,6 +2218,13 @@ let test_chunk_extensions_and_trailers () =
     ; "5;x=\"open"
     ; "5;x=\"a\"b"
     ];
+  List.iter
+    (fun size ->
+       check
+         ("a chunk size that is too large: " ^ size)
+         (size ^ "\r\nhello\r\n0\r\n\r\n")
+         ~expect:(Error ": hex"))
+    [ "8000000000000000"; "ffffffffffffffff"; "10000000000000000" ];
   check
     "a trailer field has a colon"
     "5\r\nhello\r\n0\r\nx-one\r\n\r\n"
