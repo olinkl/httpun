@@ -2200,8 +2200,35 @@ let test_chunk_extensions_and_trailers () =
     "5;name\nhello\r\n0\r\n\r\n"
     ~expect:(Error "eol: string");
   check
+    "a quoted value, more extensions, and blanks"
+    "5 ; a = \"x;\\\"y\" ; b;c=d \t\r\nhello\r\n0  \r\n\r\n"
+    ~expect:(Ok "hello");
+  List.iter
+    (fun size ->
+       check
+         ("not a chunk size: " ^ size)
+         (size ^ "\r\nhello\r\n0\r\n\r\n")
+         ~expect:(Error "eol: string"))
+    [ "5oops"
+    ; "5 oops"
+    ; "5;"
+    ; "5;=x"
+    ; "5;x="
+    ; "5;x=one two"
+    ; "5;x=\"open"
+    ; "5;x=\"a\"b"
+    ];
+  check
     "a trailer field has a colon"
     "5\r\nhello\r\n0\r\nx-one\r\n\r\n"
+    ~expect:(Error ": char ':'");
+  check
+    "no blank before the name of a trailer field"
+    "5\r\nhello\r\n0\r\n x-one: 1\r\n\r\n"
+    ~expect:(Error ": count_while1");
+  check
+    "no blank before the colon of a trailer field"
+    "5\r\nhello\r\n0\r\nx-one : 1\r\n\r\n"
     ~expect:(Error ": char ':'");
   check
     "a line feed doesn't end a trailer field"

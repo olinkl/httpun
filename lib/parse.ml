@@ -48,16 +48,18 @@ module P = struct
       true
     | _ -> false
 
-  let is_token
-    =
-    (* The commented-out ' ' and '\t' are not necessary because of the range at
-       * the top of the match. *)
-    function
-    | '\000' .. '\031'
-    | '\127' | ')' | '(' | '<' | '>' | '@' | ',' | ';' | ':' | '\\' | '"' | '/'
-    | '[' | ']' | '?' | '=' | '{' | '}' (* | ' ' | '\t' *) ->
+  let is_token = function
+    | '\000' .. ' '
+    | '\127' .. '\255'
+    | ')' | '(' | '<' | '>' | '@' | ',' | ';' | ':' | '\\' | '"' | '/' | '['
+    | ']' | '?' | '=' | '{' | '}' ->
       false
     | _ -> true
+
+  (* What a quoted string may hold (RFC9110§5.6.4). *)
+  let is_text = function
+    | '\t' | ' ' .. '~' | '\128' .. '\255' -> true
+    | _ -> false
 end
 
 let unit = return ()
@@ -194,7 +196,21 @@ let body ~encoding body =
   | `Chunked ->
     (* The httpun API has no way of exposing chunk extensions (RFC9112§7.1.1) or
        trailer fields (RFC9112§7.1.2) to the user, so the parser skips them. *)
-    let chunk_ext = skip_while (function '\r' | '\n' -> false | _ -> true) in
+    let quoted_string =
+      let text = satisfy (fun c -> P.is_text c && c <> '"' && c <> '\\') in
+      let quoted_pair = char '\\' *> satisfy P.is_text in
+      char '"' *> skip_many (text <|> quoted_pair) <* char '"'
+    in
+    let value = token *> unit <|> quoted_string in
+    let extension =
+      spaces
+      *> char ';'
+      *> spaces
+      *> token
+      *> option () (spaces *> char '=' *> spaces *> value)
+    in
+    (* Some servers pad the size with blanks, which others accept as well. *)
+    let chunk_ext = skip_many extension <* spaces in
     (* Consumed one by one, as in [headers]: together, they may not fit in the
        buffer of the caller. *)
     let trailer =
