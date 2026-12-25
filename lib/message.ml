@@ -37,7 +37,18 @@ let persistent_connection ?(proxy = false) version headers =
   let _ = proxy in
   (* XXX(seliopou): use proxy argument in the case of HTTP/1.0 as per
      https://tools.ietf.org/html/rfc7230#section-6.3 *)
+  let faulty_framing =
+    (* From RFC9112§6.1:
+
+       "A server or client that receives an HTTP/1.0 message containing a
+       Transfer-Encoding header field MUST treat the message as if the framing
+       is faulty, even if a Content-Length is present, and close the connection
+       after processing the message." *)
+    Version.(compare version v1_1) < 0
+    && Headers.mem headers "transfer-encoding"
+  in
   match Headers.get_multi headers "connection" with
+  | _ when faulty_framing -> false
   | [] -> Version.(compare version v1_1) >= 0
   | values ->
     let options =

@@ -140,9 +140,23 @@ let test_persistent_connection () =
     [ "keep-alive, close" ];
   check "other options" ~expect:true Version.v1_1 [ "closed, x-close" ]
 
+let test_transfer_encoding_before_1_1 () =
+  let check message version ~expect =
+    let headers = Headers.(add encoding_chunked "connection" "keep-alive") in
+    Alcotest.(check bool)
+      message
+      expect
+      (persistent_connection (Response.create ~version ~headers `OK))
+  in
+  check "1.1" ~expect:true Version.v1_1;
+  check "1.0" ~expect:false Version.v1_0
+
 let tests =
   [ "parse valid", `Quick, test_parse_valid
   ; "parse invalid error", `Quick, test_parse_invalid_error
   ; "body length", `Quick, test_body_length
   ; "persistent connection", `Quick, test_persistent_connection
+  ; ( "HTTP/1.0 with a transfer-encoding isn't persistent"
+    , `Quick
+    , test_transfer_encoding_before_1_1 )
   ]
